@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Krypto AI" />
+  <title>Krypto 24h AI Bot v3.3</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: #0d1117; color: #e6edf3; padding: 14px; padding-top: env(safe-area-inset-top, 14px); padding-bottom: 40px; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    h1 { font-size: 18px; margin: 0; }
+    .badge { padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 700; }
+    .live { background: rgba(46,160,67,0.2); color: #3fb950; }
+    .card { background: #161b22; border: 1px solid #30363d; border-radius: 14px; padding: 14px; margin-bottom: 10px; }
+    .bal-label { font-size: 12px; color: #8b949e; display: flex; justify-content: space-between; }
+    .bal-val { font-size: 30px; font-weight: 800; margin: 4px 0; }
+    .pos { color: #3fb950; }
+    .neg { color: #f85149; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 10px; }
+    .stat { background: #0d1117; padding: 8px; border-radius: 10px; text-align: center; }
+    .stat-l { font-size: 10px; color: #8b949e; }
+    .stat-v { font-size: 14px; font-weight: 700; margin-top: 2px; }
+    .btn-row { display: flex; gap: 8px; margin-bottom: 10px; }
+    button {
+      flex: 1; padding: 12px 10px; border-radius: 10px; border: none;
+      font-size: 13px; font-weight: 700; color: #fff; cursor: pointer;
+    }
+    .btn-sim { background: #1f6feb; }
+    .btn-live { background: #238636; }
+    .btn-stop { background: #da3633; }
+    .btn-reset { background: #30363d; color: #ccc; padding: 4px 8px; font-size: 11px; flex: none; border-radius: 6px; }
+    .status-bar { font-size: 12px; color: #8b949e; text-align: center; margin-bottom: 10px; min-height: 18px; }
+    .trade-item {
+      background: #0d1117; border-left: 4px solid #30363d; border-radius: 8px;
+      padding: 10px; margin-top: 8px; display: flex; justify-content: space-between; align-items: center;
+    }
+    .trade-win { border-left-color: #3fb950; }
+    .trade-loss { border-left-color: #f85149; }
+    .t-left { font-size: 12px; }
+    .t-sub { font-size: 10px; color: #8b949e; margin-top: 3px; }
+    .t-right { text-align: right; font-size: 13px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>24h Krypto AI-Bot v3.3</h1>
+    <div id="mode-badge" class="badge live">GESPEICHERT</div>
+  </div>
+
+  <div class="card">
+    <div class="bal-label">
+      <span>Aktuelles Kapital (Start: 1.000,00 €)</span>
+      <button class="btn-reset" onclick="resetAll()">Reset</button>
+    </div>
+    <div class="bal-val" id="balance">1.000,00 €</div>
+    <div id="total-pnl" style="font-size:13px;font-weight:700;color:#8b949e;">+0,00 € (+0.00%)</div>
+    <div class="grid">
+      <div class="stat"><div class="stat-l">Trades</div><div class="stat-v" id="st-trades">0</div></div>
+      <div class="stat"><div class="stat-l">Win-Rate</div><div class="stat-v" id="st-win">0%</div></div>
+      <div class="stat"><div class="stat-l">Timer</div><div class="stat-v" id="st-timer">24:00:00</div></div>
+    </div>
+  </div>
+
+  <div class="btn-row">
+    <button class="btn-sim" onclick="run24hSimulation()">24h-Challenge testen</button>
+    <button id="live-btn" class="btn-live" onclick="toggleLiveBot()">Live-Bot starten</button>
+  </div>
+
+  <div class="status-bar" id="status">Daten werden automatisch auf deinem iPhone gespeichert.</div>
+
+  <div class="card">
+    <div style="font-size:14px;font-weight:700;margin-bottom:4px;">Gemachte Trades (Auflistung)</div>
+    <div style="font-size:11px;color:#8b949e;">EMA 9/21/50 · RSI 14 · MACD · Long & Short · Compounding</div>
+    <div id="trade-list">
+      <div style="text-align:center;color:#8b949e;font-size:12px;padding:16px;">Noch keine Trades ausgeführt.</div>
+    </div>
+  </div>
+
+  <script>
+    const COINS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", "SUIUSDT", "AVAXUSDT"];
+    const TIMEFRAMES = ["5m", "15m", "30m"];
+    const STORAGE_KEY = "krypto_ai_bot_v33";
+
+    let saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+    let balance = saved ? saved.balance : 1000;
+    let trades = saved ? saved.trades : [];
+    let countdownSec = saved ? saved.countdownSec : 24 * 3600;
+    let liveRunning = false;
+    let liveTimer = null;
+    let openPositions = {};
+
+    function saveState() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ balance, trades: trades.slice(0, 100), countdownSec }));
+    }
+
+    function resetAll() {
+      if (liveRunning) toggleLiveBot();
+      balance = 1000;
+      trades = [];
+      countdownSec = 24 * 3600;
+      openPositions = {};
+      localStorage.removeItem(STORAGE_KEY);
+      document.getElementById("st-timer").innerText = "24:00:00";
+      document.getElementById("status").innerText = "Auf 1.000,00 € zurückgesetzt.";
+      updateUI();
+    }
+
+    function calcEMA(data, p) {
+      const k = 2 / (p + 1);
+      let ema = [data[0]];
+      for (let i = 1; i < data.length; i++) ema.push(data[i] * k + ema[i - 1] * (1 - k));
+      return ema;
+    }
+
+    function calcRSI(closes, p) {
+      let r = new Array(closes.length).fill(50);
+      if (closes.length <= p + 1) return r;
+      let g = 0, l = 0;
+      for (let i = 1; i <= p; i++) {
+        const d = closes[i] - closes[i - 1];
+        if (d >= 0) g += d; else l -= d;
+      }
+      let ag = g / p, al = l / p;
+      r[p] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+      for (let i = p + 1; i < closes.length; i++) {
+        const d = closes[i] - closes[i - 1];
+        ag = (ag * (p - 1) + (d > 0 ? d : 0)) / p;
+        al = (al * (p - 1) + (d < 0 ? -d : 0)) / p;
+        r[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+      }
+      return r;
+    }
+
+    function evaluateSignal(closes, i, ema9, ema21, ema50, macd, macdSig, rsi) {
+      if (i < 52) return null;
+      if (closes[i] > ema50[i] && ema9[i] > ema21[i] && rsi[i] < 48 && rsi[i] > rsi[i - 1] && macd[i] > macdSig[i]) {
+        return { dir: "LONG", strat: "EMA-Pullback + MACD", sl: 0.012, tp: 0.026 };
+      }
+      if (rsi[i] < 30 && rsi[i] > rsi[i - 1] && closes[i] > closes[i - 1]) {
+        return { dir: "LONG", strat: "RSI-Reversal", sl: 0.015, tp: 0.030 };
+      }
+      if (ema9[i] > ema21[i] && ema9[i - 1] <= ema21[i - 1] && rsi[i] > 52 && rsi[i] < 68) {
+        return { dir: "LONG", strat: "EMA-Breakout", sl: 0.014, tp: 0.028 };
+      }
+      if (closes[i] < ema50[i] && rsi[i] > 68 && rsi[i] < rsi[i - 1] && macd[i] < macdSig[i]) {
+        return { dir: "SHORT", strat: "Short-Reversal", sl: 0.012, tp: 0.024 };
+      }
+      return null;
+    }
+
+    function updateUI() {
+      document.getElementById("balance").innerText = balance.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+      const diff = balance - 1000;
+      const pct = (diff / 1000) * 100;
+      const pnlEl = document.getElementById("total-pnl");
+      pnlEl.innerText = (diff >= 0 ? "+" : "") + diff.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " € (" + (pct >= 0 ? "+" : "") + pct.toFixed(2) + "%)";
+      pnlEl.className = diff >= 0 ? "pos" : "neg";
+
+      document.getElementById("st-trades").innerText = trades.length;
+      const wins = trades.filter(t => t.pnlEur > 0).length;
+      document.getElementById("st-win").innerText = trades.length > 0 ? Math.round((wins / trades.length) * 100) + "%" : "0%";
+
+      const list = document.getElementById("trade-list");
+      if (trades.length === 0) {
+        list.innerHTML = '<div style="text-align:center;color:#8b949e;font-size:12px;padding:16px;">Noch keine Trades ausgeführt.</div>';
+        return;
+      }
+      list.innerHTML = trades.map(t => (
+        '<div class="trade-item ' + (t.pnlEur >= 0 ? 'trade-win' : 'trade-loss') + '">' +
+          '<div class="t-left"><b>' + t.coin.replace("USDT", "") + '</b> · ' + t.dir + ' (' + t.tf + ')' +
+          '<div class="t-sub">' + t.strat + ' · Einsatz: ' + t.stake.toFixed(0) + ' € · ' + t.time + '</div></div>' +
+          '<div class="t-right ' + (t.pnlEur >= 0 ? 'pos' : 'neg') + '">' +
+          (t.pnlEur >= 0 ? '+' : '') + t.pnlEur.toFixed(2) + ' €<br/>' +
+          '<span style="font-size:10px;">' + (t.pnlPct >= 0 ? '+' : '') + t.pnlPct.toFixed(2) + '%</span></div>' +
+        '</div>'
+      )).join("");
+    }
+
+    async function scanOne(coin, tf) {
+      try {
+        const limit = tf === "5m" ? 340 : (tf === "15m" ? 150 : 100);
+        const res = await fetch("https://api.binance.com/api/v3/klines?symbol=" + coin + "&interval=" + tf + "&limit=" + limit);
+        if (!res.ok) return [];
+        const raw = await res.json();
+        if (!Array.isArray(raw) || raw.length < 60) return [];
+
+        const candles = raw.map(c => ({
+          time: Number(c[0]), open: Number(c[1]), high: Number(c[2]), low: Number(c[3]), close: Number(c[4])
+        }));
+        const closes = candles.map(c => c.close);
+        const ema9 = calcEMA(closes, 9), ema21 = calcEMA(closes, 21), ema50 = calcEMA(closes, 50);
+        const ema12 = calcEMA(closes, 12), ema26 = calcEMA(closes, 26);
+        const macd = ema12.map((v, idx) => v - ema26[idx]);
+        const macdSig = calcEMA(macd, 9);
+        const rsi = calcRSI(closes, 14);
+
+        const lookback = tf === "5m" ? 288 : (tf === "15m" ? 96 : 48);
+        const startIdx = Math.max(52, candles.length - lookback);
+        let found = [];
+
+        for (let i = startIdx; i < candles.length - 1; i++) {
+          const sig = evaluateSignal(closes, i, ema9, ema21, ema50, macd, macdSig, rsi);
+          if (sig) {
+            const entry = candles[i].close;
+            const entryTime = candles[i].time;
+            let exitPct = 0;
+            for (let j = i + 1; j < candles.length; j++) {
+              if (sig.dir === "LONG") {
+                if (candles[j].low <= entry * (1 - sig.sl)) { exitPct = -sig.sl * 100; i = j; break; }
+                if (candles[j].high >= entry * (1 + sig.tp)) { exitPct = sig.tp * 100; i = j; break; }
+              } else {
+                if (candles[j].high >= entry * (1 + sig.sl)) { exitPct = -sig.sl * 100; i = j; break; }
+                if (candles[j].low <= entry * (1 - sig.tp)) { exitPct = sig.tp * 100; i = j; break; }
+              }
+            }
+            if (exitPct !== 0) {
+              found.push({ ts: entryTime, coin: coin, tf: tf, dir: sig.dir, strat: sig.strat, pnlPct: exitPct - 0.1 });
+            }
+          }
+        }
+        return found;
+      } catch (e) { return []; }
+    }
+
+    async function run24hSimulation() {
+      try {
+        if (liveRunning) toggleLiveBot();
+        balance = 1000;
+        trades = [];
+        document.getElementById("mode-badge").innerText = "SCANNT...";
+        document.getElementById("status").innerText = "Lade alle 8 Coins parallel (5m, 15m, 30m)...";
+        updateUI();
+
+        const tasks = [];
+        COINS.forEach(coin => TIMEFRAMES.forEach(tf => tasks.push({ coin, tf })));
+        const results = await Promise.all(tasks.map(t => scanOne(t.coin, t.tf)));
+        const allSignals = results.flat().sort((a, b) => a.ts - b.ts);
+
+        allSignals.forEach(s => {
+          const stake = balance * 0.6;
+          const pnlEur = stake * (s.pnlPct / 100);
+          balance += pnlEur;
+          trades.unshift({
+            coin: s.coin, tf: s.tf, dir: s.dir, strat: s.strat,
+            stake: stake, pnlEur: pnlEur, pnlPct: s.pnlPct,
+            time: new Date(s.ts).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })
+          });
+        });
+
+        saveState();
+        document.getElementById("mode-badge").innerText = "GESPEICHERT";
+        document.getElementById("status").innerText = "Fertig! " + trades.length + " Trades ausgewertet & dauerhaft gespeichert.";
+        updateUI();
+      } catch (err) {
+        document.getElementById("mode-badge").innerText = "FEHLER";
+        document.getElementById("status").innerText = "Fehler: " + err.message;
+      }
+    }
+
+    async function liveScanStep() {
+      const coin = COINS[Math.floor(Math.random() * COINS.length)];
+      const tf = TIMEFRAMES[Math.floor(Math.random() * TIMEFRAMES.length)];
+      document.getElementById("status").innerText = "Live-Scan: Prüfe " + coin.replace("USDT", "") + " (" + tf + ")...";
+      try {
+        const res = await fetch("https://api.binance.com/api/v3/klines?symbol=" + coin + "&interval=" + tf + "&limit=80");
+        if (!res.ok) return;
+        const raw = await res.json();
+        if (!Array.isArray(raw) || raw.length < 60) return;
+
+        const closes = raw.map(c => Number(c[4]));
+        const price = closes[closes.length - 1];
+
+        if (openPositions[coin]) {
+          const p = openPositions[coin];
+          const chg = p.dir === "LONG" ? (price - p.entry) / p.entry : (p.entry - price) / p.entry;
+          if (chg >= p.tp || chg <= -p.sl) {
+            const pnlPct = (chg * 100) - 0.1;
+            const pnlEur = p.stake * (pnlPct / 100);
+            balance += pnlEur;
+            trades.unshift({
+              coin: coin, tf: p.tf, dir: p.dir, strat: p.strat, stake: p.stake, pnlEur: pnlEur, pnlPct: pnlPct,
+              time: new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })
+            });
+            delete openPositions[coin];
+            saveState();
+            updateUI();
+          }
+          return;
+        }
+
+        const ema9 = calcEMA(closes, 9), ema21 = calcEMA(closes, 21), ema50 = calcEMA(closes, 50);
+        const ema12 = calcEMA(closes, 12), ema26 = calcEMA(closes, 26);
+        const macd = ema12.map((v, i) => v - ema26[i]);
+        const macdSig = calcEMA(macd, 9);
+        const rsi = calcRSI(closes, 14);
+        const sig = evaluateSignal(closes, closes.length - 1, ema9, ema21, ema50, macd, macdSig, rsi);
+
+        if (sig) {
+          openPositions[coin] = { dir: sig.dir, strat: sig.strat, sl: sig.sl, tp: sig.tp, tf: tf, entry: price, stake: balance * 0.5 };
+          document.getElementById("status").innerText = "LIVE-TRADE ERÖFFNET: " + coin.replace("USDT", "") + " " + sig.dir;
+        }
+      } catch (e) {}
+    }
+
+    function toggleLiveBot() {
+      const btn = document.getElementById("live-btn");
+      if (!liveRunning) {
+        liveRunning = true;
+        btn.innerText = "Live-Bot stoppen";
+        btn.className = "btn-stop";
+        document.getElementById("mode-badge").innerText = "LIVE 24h";
+        liveScanStep();
+        liveTimer = setInterval(() => {
+          countdownSec--;
+          const h = String(Math.floor(countdownSec / 3600)).padStart(2, "0");
+          const m = String(Math.floor((countdownSec % 3600) / 60)).padStart(2, "0");
+          const s = String(countdownSec % 60).padStart(2, "0");
+          document.getElementById("st-timer").innerText = h + ":" + m + ":" + s;
+          if (countdownSec % 10 === 0) { saveState(); liveScanStep(); }
+          if (countdownSec <= 0) toggleLiveBot();
+        }, 1000);
+      } else {
+        liveRunning = false;
+        clearInterval(liveTimer);
+        saveState();
+        btn.innerText = "Live-Bot starten";
+        btn.className = "btn-live";
+        document.getElementById("mode-badge").innerText = "GESPEICHERT";
+      }
+    }
+
+    updateUI();
+  </script>
+</body>
+</html>

@@ -6,7 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Krypto AI" />
-  <title>Krypto 24h AI Bot v3.3</title>
+  <title>Krypto 24h AI Bot v3.4</title>
   <style>
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { margin: 0; background: #0d1117; color: #e6edf3; padding: 14px; padding-top: env(safe-area-inset-top, 14px); padding-bottom: 40px; }
@@ -15,7 +15,7 @@
     .badge { padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 700; }
     .live { background: rgba(46,160,67,0.2); color: #3fb950; }
     .card { background: #161b22; border: 1px solid #30363d; border-radius: 14px; padding: 14px; margin-bottom: 10px; }
-    .bal-label { font-size: 12px; color: #8b949e; display: flex; justify-content: space-between; }
+    .bal-label { font-size: 12px; color: #8b949e; display: flex; justify-content: space-between; align-items: center; }
     .bal-val { font-size: 30px; font-weight: 800; margin: 4px 0; }
     .pos { color: #3fb950; }
     .neg { color: #f85149; }
@@ -46,8 +46,8 @@
 </head>
 <body>
   <div class="header">
-    <h1>24h Krypto AI-Bot v3.3</h1>
-    <div id="mode-badge" class="badge live">GESPEICHERT</div>
+    <h1>24h Krypto AI-Bot v3.4</h1>
+    <div id="mode-badge" class="badge live">BEREIT</div>
   </div>
 
   <div class="card">
@@ -60,16 +60,16 @@
     <div class="grid">
       <div class="stat"><div class="stat-l">Trades</div><div class="stat-v" id="st-trades">0</div></div>
       <div class="stat"><div class="stat-l">Win-Rate</div><div class="stat-v" id="st-win">0%</div></div>
-      <div class="stat"><div class="stat-l">Timer</div><div class="stat-v" id="st-timer">24:00:00</div></div>
+      <div class="stat"><div class="stat-l">Restzeit</div><div class="stat-v" id="st-timer">24:00:00</div></div>
     </div>
   </div>
 
   <div class="btn-row">
-    <button class="btn-sim" onclick="run24hSimulation()">24h-Challenge testen</button>
+    <button class="btn-sim" onclick="run24hSimulation()">24h-Test (sofort)</button>
     <button id="live-btn" class="btn-live" onclick="toggleLiveBot()">Live-Bot starten</button>
   </div>
 
-  <div class="status-bar" id="status">Daten werden automatisch auf deinem iPhone gespeichert.</div>
+  <div class="status-bar" id="status">Aufhol-Modus aktiv: App darf geschlossen werden.</div>
 
   <div class="card">
     <div style="font-size:14px;font-weight:700;margin-bottom:4px;">Gemachte Trades (Auflistung)</div>
@@ -82,26 +82,31 @@
   <script>
     const COINS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", "SUIUSDT", "AVAXUSDT"];
     const TIMEFRAMES = ["5m", "15m", "30m"];
-    const STORAGE_KEY = "krypto_ai_bot_v33";
+    const STORAGE_KEY = "krypto_ai_bot_v34";
 
-    let saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-    let balance = saved ? saved.balance : 1000;
-    let trades = saved ? saved.trades : [];
-    let countdownSec = saved ? saved.countdownSec : 24 * 3600;
-    let liveRunning = false;
-    let liveTimer = null;
-    let openPositions = {};
+    let state = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null") || {
+      balance: 1000,
+      trades: [],
+      liveActive: false,
+      liveEndTime: 0,
+      lastProcessedTime: 0
+    };
+
+    let uiTimer = null;
+    let isSyncing = false;
 
     function saveState() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ balance, trades: trades.slice(0, 100), countdownSec }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        balance: state.balance,
+        trades: state.trades.slice(0, 150),
+        liveActive: state.liveActive,
+        liveEndTime: state.liveEndTime,
+        lastProcessedTime: state.lastProcessedTime
+      }));
     }
 
     function resetAll() {
-      if (liveRunning) toggleLiveBot();
-      balance = 1000;
-      trades = [];
-      countdownSec = 24 * 3600;
-      openPositions = {};
+      state = { balance: 1000, trades: [], liveActive: false, liveEndTime: 0, lastProcessedTime: 0 };
       localStorage.removeItem(STORAGE_KEY);
       document.getElementById("st-timer").innerText = "24:00:00";
       document.getElementById("status").innerText = "Auf 1.000,00 € zurückgesetzt.";
@@ -152,23 +157,35 @@
     }
 
     function updateUI() {
-      document.getElementById("balance").innerText = balance.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
-      const diff = balance - 1000;
+      document.getElementById("balance").innerText = state.balance.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+      const diff = state.balance - 1000;
       const pct = (diff / 1000) * 100;
       const pnlEl = document.getElementById("total-pnl");
       pnlEl.innerText = (diff >= 0 ? "+" : "") + diff.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " € (" + (pct >= 0 ? "+" : "") + pct.toFixed(2) + "%)";
       pnlEl.className = diff >= 0 ? "pos" : "neg";
 
-      document.getElementById("st-trades").innerText = trades.length;
-      const wins = trades.filter(t => t.pnlEur > 0).length;
-      document.getElementById("st-win").innerText = trades.length > 0 ? Math.round((wins / trades.length) * 100) + "%" : "0%";
+      document.getElementById("st-trades").innerText = state.trades.length;
+      const wins = state.trades.filter(t => t.pnlEur > 0).length;
+      document.getElementById("st-win").innerText = state.trades.length > 0 ? Math.round((wins / state.trades.length) * 100) + "%" : "0%";
+
+      const btn = document.getElementById("live-btn");
+      const badge = document.getElementById("mode-badge");
+      if (state.liveActive) {
+        btn.innerText = "Live-Bot stoppen";
+        btn.className = "btn-stop";
+        badge.innerText = "LIVE 24h";
+      } else {
+        btn.innerText = "Live-Bot starten";
+        btn.className = "btn-live";
+        badge.innerText = "BEREIT";
+      }
 
       const list = document.getElementById("trade-list");
-      if (trades.length === 0) {
+      if (state.trades.length === 0) {
         list.innerHTML = '<div style="text-align:center;color:#8b949e;font-size:12px;padding:16px;">Noch keine Trades ausgeführt.</div>';
         return;
       }
-      list.innerHTML = trades.map(t => (
+      list.innerHTML = state.trades.map(t => (
         '<div class="trade-item ' + (t.pnlEur >= 0 ? 'trade-win' : 'trade-loss') + '">' +
           '<div class="t-left"><b>' + t.coin.replace("USDT", "") + '</b> · ' + t.dir + ' (' + t.tf + ')' +
           '<div class="t-sub">' + t.strat + ' · Einsatz: ' + t.stake.toFixed(0) + ' € · ' + t.time + '</div></div>' +
@@ -179,7 +196,7 @@
       )).join("");
     }
 
-    async function scanOne(coin, tf) {
+    async function scanRange(coin, tf, sinceMs, untilMs) {
       try {
         const limit = tf === "5m" ? 340 : (tf === "15m" ? 150 : 100);
         const res = await fetch("https://api.binance.com/api/v3/klines?symbol=" + coin + "&interval=" + tf + "&limit=" + limit);
@@ -197,17 +214,16 @@
         const macdSig = calcEMA(macd, 9);
         const rsi = calcRSI(closes, 14);
 
-        const lookback = tf === "5m" ? 288 : (tf === "15m" ? 96 : 48);
-        const startIdx = Math.max(52, candles.length - lookback);
         let found = [];
-
-        for (let i = startIdx; i < candles.length - 1; i++) {
+        for (let i = 52; i < candles.length - 1; i++) {
+          if (candles[i].time <= sinceMs || candles[i].time > untilMs) continue;
           const sig = evaluateSignal(closes, i, ema9, ema21, ema50, macd, macdSig, rsi);
           if (sig) {
             const entry = candles[i].close;
             const entryTime = candles[i].time;
             let exitPct = 0;
             for (let j = i + 1; j < candles.length; j++) {
+              if (candles[j].time > untilMs) break;
               if (sig.dir === "LONG") {
                 if (candles[j].low <= entry * (1 - sig.sl)) { exitPct = -sig.sl * 100; i = j; break; }
                 if (candles[j].high >= entry * (1 + sig.tp)) { exitPct = sig.tp * 100; i = j; break; }
@@ -225,114 +241,110 @@
       } catch (e) { return []; }
     }
 
-    async function run24hSimulation() {
-      try {
-        if (liveRunning) toggleLiveBot();
-        balance = 1000;
-        trades = [];
-        document.getElementById("mode-badge").innerText = "SCANNT...";
-        document.getElementById("status").innerText = "Lade alle 8 Coins parallel (5m, 15m, 30m)...";
-        updateUI();
+    async function catchUpLiveTrades() {
+      if (!state.liveActive || isSyncing) return;
+      const now = Date.now();
+      const targetTime = Math.min(now, state.liveEndTime);
+      if (targetTime - state.lastProcessedTime < 60000) return;
 
-        const tasks = [];
-        COINS.forEach(coin => TIMEFRAMES.forEach(tf => tasks.push({ coin, tf })));
-        const results = await Promise.all(tasks.map(t => scanOne(t.coin, t.tf)));
-        const allSignals = results.flat().sort((a, b) => a.ts - b.ts);
+      isSyncing = true;
+      document.getElementById("status").innerText = "Hole verpasste Trades aus dem Hintergrund nach...";
+      const tasks = [];
+      COINS.forEach(coin => TIMEFRAMES.forEach(tf => tasks.push({ coin, tf })));
+      const results = await Promise.all(tasks.map(t => scanRange(t.coin, t.tf, state.lastProcessedTime, targetTime)));
+      const newSignals = results.flat().sort((a, b) => a.ts - b.ts);
 
-        allSignals.forEach(s => {
-          const stake = balance * 0.6;
-          const pnlEur = stake * (s.pnlPct / 100);
-          balance += pnlEur;
-          trades.unshift({
-            coin: s.coin, tf: s.tf, dir: s.dir, strat: s.strat,
-            stake: stake, pnlEur: pnlEur, pnlPct: s.pnlPct,
-            time: new Date(s.ts).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })
-          });
+      newSignals.forEach(s => {
+        const stake = state.balance * 0.6;
+        const pnlEur = stake * (s.pnlPct / 100);
+        state.balance += pnlEur;
+        state.trades.unshift({
+          coin: s.coin, tf: s.tf, dir: s.dir, strat: s.strat,
+          stake: stake, pnlEur: pnlEur, pnlPct: s.pnlPct,
+          time: new Date(s.ts).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })
         });
+      });
 
-        saveState();
-        document.getElementById("mode-badge").innerText = "GESPEICHERT";
-        document.getElementById("status").innerText = "Fertig! " + trades.length + " Trades ausgewertet & dauerhaft gespeichert.";
-        updateUI();
-      } catch (err) {
-        document.getElementById("mode-badge").innerText = "FEHLER";
-        document.getElementById("status").innerText = "Fehler: " + err.message;
+      state.lastProcessedTime = targetTime;
+      if (now >= state.liveEndTime) {
+        state.liveActive = false;
+        document.getElementById("status").innerText = "24h-Live-Challenge beendet! Alle Trades ausgewertet.";
+      } else {
+        document.getElementById("status").innerText = newSignals.length > 0
+          ? newSignals.length + " neue Trades nachgeholt! Läuft weiter..."
+          : "Live & synchronisiert (" + new Date().toLocaleTimeString("de-DE") + ")";
       }
+      saveState();
+      updateUI();
+      isSyncing = false;
     }
 
-    async function liveScanStep() {
-      const coin = COINS[Math.floor(Math.random() * COINS.length)];
-      const tf = TIMEFRAMES[Math.floor(Math.random() * TIMEFRAMES.length)];
-      document.getElementById("status").innerText = "Live-Scan: Prüfe " + coin.replace("USDT", "") + " (" + tf + ")...";
-      try {
-        const res = await fetch("https://api.binance.com/api/v3/klines?symbol=" + coin + "&interval=" + tf + "&limit=80");
-        if (!res.ok) return;
-        const raw = await res.json();
-        if (!Array.isArray(raw) || raw.length < 60) return;
+    async function run24hSimulation() {
+      state.liveActive = false;
+      state.balance = 1000;
+      state.trades = [];
+      document.getElementById("status").innerText = "Simuliere die letzten 24 Stunden auf echten Marktdaten...";
+      updateUI();
 
-        const closes = raw.map(c => Number(c[4]));
-        const price = closes[closes.length - 1];
+      const now = Date.now();
+      const since = now - 24 * 3600 * 1000;
+      const tasks = [];
+      COINS.forEach(coin => TIMEFRAMES.forEach(tf => tasks.push({ coin, tf })));
+      const results = await Promise.all(tasks.map(t => scanRange(t.coin, t.tf, since, now)));
+      const allSignals = results.flat().sort((a, b) => a.ts - b.ts);
 
-        if (openPositions[coin]) {
-          const p = openPositions[coin];
-          const chg = p.dir === "LONG" ? (price - p.entry) / p.entry : (p.entry - price) / p.entry;
-          if (chg >= p.tp || chg <= -p.sl) {
-            const pnlPct = (chg * 100) - 0.1;
-            const pnlEur = p.stake * (pnlPct / 100);
-            balance += pnlEur;
-            trades.unshift({
-              coin: coin, tf: p.tf, dir: p.dir, strat: p.strat, stake: p.stake, pnlEur: pnlEur, pnlPct: pnlPct,
-              time: new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })
-            });
-            delete openPositions[coin];
-            saveState();
-            updateUI();
-          }
-          return;
-        }
+      allSignals.forEach(s => {
+        const stake = state.balance * 0.6;
+        const pnlEur = stake * (s.pnlPct / 100);
+        state.balance += pnlEur;
+        state.trades.unshift({
+          coin: s.coin, tf: s.tf, dir: s.dir, strat: s.strat,
+          stake: stake, pnlEur: pnlEur, pnlPct: s.pnlPct,
+          time: new Date(s.ts).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })
+        });
+      });
 
-        const ema9 = calcEMA(closes, 9), ema21 = calcEMA(closes, 21), ema50 = calcEMA(closes, 50);
-        const ema12 = calcEMA(closes, 12), ema26 = calcEMA(closes, 26);
-        const macd = ema12.map((v, i) => v - ema26[i]);
-        const macdSig = calcEMA(macd, 9);
-        const rsi = calcRSI(closes, 14);
-        const sig = evaluateSignal(closes, closes.length - 1, ema9, ema21, ema50, macd, macdSig, rsi);
-
-        if (sig) {
-          openPositions[coin] = { dir: sig.dir, strat: sig.strat, sl: sig.sl, tp: sig.tp, tf: tf, entry: price, stake: balance * 0.5 };
-          document.getElementById("status").innerText = "LIVE-TRADE ERÖFFNET: " + coin.replace("USDT", "") + " " + sig.dir;
-        }
-      } catch (e) {}
+      saveState();
+      document.getElementById("status").innerText = "24h-Test fertig! " + state.trades.length + " Trades ausgewertet.";
+      updateUI();
     }
 
     function toggleLiveBot() {
-      const btn = document.getElementById("live-btn");
-      if (!liveRunning) {
-        liveRunning = true;
-        btn.innerText = "Live-Bot stoppen";
-        btn.className = "btn-stop";
-        document.getElementById("mode-badge").innerText = "LIVE 24h";
-        liveScanStep();
-        liveTimer = setInterval(() => {
-          countdownSec--;
-          const h = String(Math.floor(countdownSec / 3600)).padStart(2, "0");
-          const m = String(Math.floor((countdownSec % 3600) / 60)).padStart(2, "0");
-          const s = String(countdownSec % 60).padStart(2, "0");
-          document.getElementById("st-timer").innerText = h + ":" + m + ":" + s;
-          if (countdownSec % 10 === 0) { saveState(); liveScanStep(); }
-          if (countdownSec <= 0) toggleLiveBot();
-        }, 1000);
-      } else {
-        liveRunning = false;
-        clearInterval(liveTimer);
+      if (!state.liveActive) {
+        const now = Date.now();
+        state.liveActive = true;
+        if (state.liveEndTime <= now) {
+          state.liveEndTime = now + 24 * 3600 * 1000;
+          state.lastProcessedTime = now;
+        }
         saveState();
-        btn.innerText = "Live-Bot starten";
-        btn.className = "btn-live";
-        document.getElementById("mode-badge").innerText = "GESPEICHERT";
+        document.getElementById("status").innerText = "Live-Bot gestartet! Du kannst die App jetzt schließen.";
+        updateUI();
+      } else {
+        state.liveActive = false;
+        saveState();
+        document.getElementById("status").innerText = "Live-Bot pausiert.";
+        updateUI();
       }
     }
 
+    function tickTimer() {
+      if (!state.liveActive) return;
+      const rem = Math.max(0, Math.floor((state.liveEndTime - Date.now()) / 1000));
+      const h = String(Math.floor(rem / 3600)).padStart(2, "0");
+      const m = String(Math.floor((rem % 3600) / 60)).padStart(2, "0");
+      const s = String(rem % 60).padStart(2, "0");
+      document.getElementById("st-timer").innerText = h + ":" + m + ":" + s;
+      if (rem % 60 === 0) catchUpLiveTrades();
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") catchUpLiveTrades();
+    });
+
     updateUI();
+    catchUpLiveTrades();
+    uiTimer = setInterval(tickTimer, 1000);
   </script>
 </body>
 </html>
